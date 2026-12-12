@@ -1081,7 +1081,8 @@ const appUrl = () => location.origin + location.pathname;
 function reminderPlaces() {
   const out = new Map();
   for (const c of cards) for (const p of c.places || []) {
-    const key = slug(p.label.trim());
+    // Brackets make the key self-delimiting: the shortcut matches "goodies:[key]" as a substring of the notes.
+    const key = `[${slug(p.label.trim())}]`;
     if (!out.has(key)) out.set(key, { key, label: p.label.trim(), lat: p.lat, lng: p.lng, radius: p.radius || settings.radius, address: p.addr || '', cards: [] });
     out.get(key).cards.push(c);
   }

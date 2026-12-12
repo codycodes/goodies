@@ -26,6 +26,13 @@ about a card when you arrive at the shop.
   - *In the background*: Home Assistant does it (below). Safari can't watch
     your location in the background, and web push needs a server, so HA does
     both jobs.
+- **Apple Reminders (no server)**: the [Goodies Sync](shortcuts/Goodies%20Sync.shortcut)
+  shortcut keeps one reminder per place in a **Goodies** Reminders list, with
+  a "When I Arrive" alert, your punches or balance in the notes, and a link
+  back to the card. Create the "Goodies" list in Reminders first (iPhone
+  Shortcuts can't create lists). Goodies shows an **Update** banner when
+  reminders are out of date; it opens the shortcut through a
+  `shortcuts://run-shortcut` URL with only the places that changed.
 - **Backup**: export or import JSON, photos included. Data lives in
   IndexedDB on the device. iOS keeps Home Screen apps and Safari tabs in
   separate storage.
