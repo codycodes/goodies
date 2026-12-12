@@ -1,6 +1,6 @@
 # Goodies
 
-**Open it:** https://codycodes.github.io/goodies/ (in Safari, Share › Add to Home Screen)
+**Open it:** https://cody.codes/goodies/ (in Safari, Share › Add to Home Screen)
 
 A Safari home-screen web app for punch cards, gift card balances, points and
 membership cards. It scans barcodes and QR codes with the camera, saves photos
