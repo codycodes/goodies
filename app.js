@@ -30,7 +30,7 @@ const settings = Object.assign({
   notifiedAt: {},
   tombstones: {}, // id -> deleted time
   lastSync: 0,
-  reminders: { enabled: false, shortcut: 'Goodies Sync', pushed: {} },
+  reminders: { enabled: false, shortcut: 'Goodies Sync', list: 'Goodies', pushed: {} },
 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
@@ -779,9 +779,12 @@ async function renderSettings() {
       <div class="row"><div class="grow"><b>Use Reminders</b></div><input type="checkbox" data-rem ${settings.reminders.enabled ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="${settings.reminders.enabled ? '' : 'hidden'}" data-rem-box>
         <ol class="small" style="padding-left:18px">
+          <li>In Reminders, create the list named below.</li>
           <li><a href="shortcuts/Goodies%20Sync.shortcut" style="color:var(--accent);font-weight:600">Get the Goodies Sync shortcut</a> and add it.</li>
           <li>Tap <b>Update Reminders</b>. The first run asks for permission to use Reminders and Location: choose <b>Always Allow</b>.</li>
         </ol>
+        <label class="field"><span>Reminders list</span><input type="text" data-rem-list value="${h(settings.reminders.list || 'Goodies')}" placeholder="Goodies"></label>
+        <p class="small muted" style="margin:4px 0 0">Create this list in Reminders first: Shortcuts on iPhone can't create lists.</p>
         <label class="field"><span>Shortcut name</span><input type="text" data-rem-name value="${h(settings.reminders.shortcut)}"></label>
         <div class="row" style="margin-top:12px"><button class="btn primary grow" data-rem-push>Update Reminders</button><button class="btn ghost" data-rem-all>Send all</button></div>
         <p class="small muted" data-rem-status></p>
@@ -838,6 +841,16 @@ async function renderSettings() {
   const remStatus = () => { const d = reminderDiff(); const el = $('[data-rem-status]'); if (el) el.textContent = `${d.all.length} place${d.all.length === 1 ? '' : 's'} · ${d.changed.length + d.removed.length ? `${d.changed.length + d.removed.length} to update` : 'up to date'}`; };
   remStatus();
   $('[data-rem]').onchange = (e) => { settings.reminders.enabled = e.target.checked; saveSettings(); $('[data-rem-box]').classList.toggle('hidden', !e.target.checked); };
+  $('[data-rem-list]').onchange = (e) => {
+    const list = e.target.value.trim() || 'Goodies';
+    if (list === settings.reminders.list) return;
+    const old = settings.reminders.list;
+    settings.reminders.list = list;
+    settings.reminders.pushed = {}; // everything goes to the new list on the next update
+    saveSettings();
+    remStatus();
+    toast(`Next update fills “${list}”. Reminders already in “${old}” stay there.`, 4000);
+  };
   $('[data-rem-name]').onchange = (e) => { settings.reminders.shortcut = e.target.value.trim() || 'Goodies Sync'; saveSettings(); };
   $('[data-rem-push]').onclick = () => { pushReminders(); setTimeout(remStatus, 500); };
   $('[data-rem-all]').onclick = () => { pushReminders({ everything: true }); setTimeout(remStatus, 500); };
@@ -1118,7 +1131,7 @@ function pushReminders({ everything = false } = {}) {
   const d = reminderDiff();
   const places = (everything ? d.all : d.changed).map(({ hash, ...p }) => p);
   if (!places.length && !d.removed.length) { toast('Reminders are up to date'); return; }
-  const payload = { list: 'Goodies', app_url: appUrl(), places, removed: d.removed };
+  const payload = { list: settings.reminders.list || 'Goodies', app_url: appUrl(), places, removed: d.removed };
   const url = `shortcuts://run-shortcut?name=${encodeURIComponent(settings.reminders.shortcut)}&input=text&text=${encodeURIComponent(JSON.stringify(payload))}`;
   for (const p of d.all) settings.reminders.pushed[p.key] = p.hash;
   for (const k of d.removed) delete settings.reminders.pushed[k];
