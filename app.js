@@ -24,7 +24,7 @@ const SETTINGS_KEY = 'goodies.settings';
 const settings = Object.assign({
   haUrl: location.pathname.startsWith('/local/') ? location.origin : '',
   token: '',
-  notify: [], // [{ person: 'person.cody', service: 'notify.mobile_app_codys_iphone_16' }]
+  notify: [], // [{ person: 'person.me', service: 'notify.mobile_app_my_iphone' }]
   radius: 120,
   geo: false,
   notifiedAt: {},
