@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Goodies</title>
+  <meta name="theme-color" content="#1d1a24">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Goodies">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand">🎟️ Goodies</a>
+    <div class="topbar-actions">
+      <span id="sync-dot" class="sync-dot" title="Home Assistant sync"></span>
+      <a href="#/settings" class="icon-btn" aria-label="Settings">⚙︎</a>
+    </div>
+  </header>
+  <main id="view"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="overlay"></div>
+  <script src="vendor/zxing/zxing.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

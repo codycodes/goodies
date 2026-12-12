@@ -1,0 +1,73 @@
+# Goodies: background arrival reminders for the Goodies web app.
+#
+# The app (served from /local/goodies/) creates one HA zone per saved place
+# (icon mdi:ticket-percent) and fires a `goodies_sync` event with card
+# summaries, places and who to notify. This package keeps that data in
+# sensor.goodies (restored across restarts) and pushes a notification when a
+# chosen person arrives at one of those zones.
+#
+# Install: copy to /config/packages/goodies.yaml, then reload
+# Developer tools › YAML › Template entities and Automations.
+
+template:
+  - triggers:
+      - trigger: event
+        event_type: goodies_sync
+    sensor:
+      - name: Goodies
+        unique_id: goodies_sync_data
+        icon: mdi:ticket-percent
+        state: "{{ trigger.event.data.updated | default(now().isoformat()) }}"
+        attributes:
+          app_url: "{{ trigger.event.data.app_url | default('/local/goodies/') }}"
+          places: "{{ trigger.event.data.places | default({}) }}"
+          notify: "{{ trigger.event.data.notify | default([]) }}"
+          cards: "{{ trigger.event.data.cards | default([]) }}"
+          tombstones: "{{ trigger.event.data.tombstones | default({}) }}"
+
+automation:
+  - id: goodies_arrival_reminder
+    alias: "Goodies: remind on arrival"
+    description: >-
+      Push the punch cards and balances for a place when someone arrives
+      there. Places, people and phones are managed in the Goodies web app.
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        # List everyone who might get reminders (Goodies › Settings picks who
+        # actually does). Replace these with your own person entities.
+        entity_id:
+          - person.me
+          - person.partner
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set places = state_attr('sensor.goodies', 'places') or {} %}
+          {% set notify = state_attr('sensor.goodies', 'notify') or [] %}
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state != trigger.to_state.state
+             and trigger.to_state.state in places
+             and notify | selectattr('person', 'eq', trigger.entity_id) | list | count > 0 }}
+    actions:
+      - variables:
+          place: "{{ state_attr('sensor.goodies', 'places')[trigger.to_state.state] }}"
+          targets: >-
+            {{ state_attr('sensor.goodies', 'notify')
+               | selectattr('person', 'eq', trigger.entity_id)
+               | map(attribute='service') | list }}
+          app_url: "{{ state_attr('sensor.goodies', 'app_url') }}"
+      - repeat:
+          for_each: "{{ targets }}"
+          sequence:
+            - action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                title: "🎟️ {{ place.name }}"
+                message: "{{ place.lines | join('\n') }}"
+                data:
+                  url: "{{ app_url }}#/card/{{ place.card_ids[0] }}"
+                  group: goodies
+                  tag: "goodies-{{ place.name | slugify }}"
+                  push:
+                    interruption-level: time-sensitive
