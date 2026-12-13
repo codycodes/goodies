@@ -103,21 +103,21 @@ function newCard(partial = {}) {
 }
 
 /* ---------------- formatting ---------------- */
-const money = (n) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(+n || 0);
+const money = (n, currency = 'USD') => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(+n || 0); } catch { return `${(+n || 0).toFixed(2)} ${currency}`; } };
 function summary(c) {
   switch (c.kind) {
     case 'punch': {
       const left = Math.max(0, c.need - c.have);
       return left === 0 ? `${c.have}/${c.need} · reward ready: ${c.reward}` : `${c.have}/${c.need} punches · ${left} to ${c.reward}`;
     }
-    case 'balance': return `${money(c.amount)} left`;
+    case 'balance': return `${money(c.amount, c.currency)} left`;
     case 'points': return c.goal ? `${c.amount} / ${c.goal} pts${c.reward ? ` for ${c.reward}` : ''}` : `${c.amount} pts`;
     default: return 'Member card';
   }
 }
 function bigValue(c) {
   if (c.kind === 'punch') return `${c.have}<span style="opacity:.6">/${c.need}</span>`;
-  if (c.kind === 'balance') return money(c.amount);
+  if (c.kind === 'balance') return money(c.amount, c.currency);
   if (c.kind === 'points') return `${c.amount}<span style="opacity:.6"> pts</span>`;
   return '';
 }
@@ -310,7 +310,7 @@ function openScanner({ want = 'both', side: onlySide = null, initial = {} } = {}
       <div class="bottom">
         <div class="thumbs"></div>
         <div class="row" style="justify-content:space-between">
-          <label class="btn">🖼 Upload<input type="file" accept="image/*" hidden></label>
+          <label class="btn">🖼 Upload<input type="file" accept="image/*,${want === 'both' ? PASS_ACCEPT : ''}" hidden></label>
           <button class="shutter" aria-label="Take photo of card"></button>
           <button class="btn primary" data-done>Done</button>
         </div>
@@ -403,6 +403,8 @@ function openScanner({ want = 'both', side: onlySide = null, initial = {} } = {}
     $('[data-done]', el).onclick = () => finish(result);
     $('.shutter', el).onclick = capturePhoto;
     $('input[type=file]', el).onchange = async (e) => {
+      const passes = [...e.target.files].filter(isPassFile);
+      if (passes.length) { e.target.value = ''; finish(null); return importPasses(passes); }
       for (const file of e.target.files) {
         const code = await readFromImage(file);
         if (code && !result.code) result.code = code;
@@ -536,7 +538,7 @@ async function renderHome() {
     }).join('')}</div>` : '';
 
   view().innerHTML = cards.length ? `
-    <h1>Your goodies</h1>
+    <div class="row"><h1 class="grow">Your goodies</h1><label class="btn ghost small">＋ Wallet pass<input type="file" accept="${PASS_ACCEPT}" multiple hidden data-pass></label></div>
     ${cards.length > 4 ? `<input class="search" type="search" placeholder="Search cards or places" value="${h(renderHome.q || '')}">` : ''}
     ${nearHtml}
     ${remindersStale() ? `<div class="panel row" style="margin-top:14px"><div class="grow small">🔔 Location reminders need updating</div><button class="btn primary" data-push-rem>Update</button></div>` : ''}
@@ -545,9 +547,11 @@ async function renderHome() {
     : `<div class="empty"><div class="big">🎟️</div><h1>No goodies yet</h1>
       <p class="muted">Scan a punch card, gift card or loyalty card. Goodies reads the barcode, saves a photo, and can remind you when you arrive at the shop.</p>
       <button class="btn primary" data-add>＋ Scan your first card</button>
+      <p><label class="btn ghost">Import an Apple Wallet pass<input type="file" accept="${PASS_ACCEPT}" multiple hidden data-pass></label></p>
       <p class="small muted" style="margin-top:28px">Tip: in Safari, tap Share › Add to Home Screen so Goodies works like an app and can send notifications.</p></div>`;
 
   $$('[data-add]').forEach((b) => (b.onclick = startAdd));
+  $$('[data-pass]').forEach((i) => (i.onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; importPasses(f); }));
   $('[data-push-rem]')?.addEventListener('click', () => pushReminders());
   const s = $('.search');
   if (s) s.oninput = (e) => { renderHome.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const n = $('.search'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -705,7 +709,7 @@ function renderEdit(card, isNew = false) {
         <div class="row"><label class="field grow"><span>Punches needed</span><input type="number" name="need" min="1" max="60" value="${c.need}"></label>
         <label class="field grow"><span>Punches so far</span><input type="number" name="have" min="0" value="${c.have}"></label></div>
         <label class="field"><span>Reward</span><input type="text" name="reward" value="${h(c.reward)}" placeholder="Free coffee"></label>` : ''}
-      ${c.kind === 'balance' ? `<label class="field"><span>Balance (USD)</span><input type="number" name="amount" step="0.01" inputmode="decimal" value="${c.amount}"></label>` : ''}
+      ${c.kind === 'balance' ? `<label class="field"><span>Balance (${h(c.currency || 'USD')})</span><input type="number" name="amount" step="0.01" inputmode="decimal" value="${c.amount}"></label>` : ''}
       ${c.kind === 'points' ? `
         <div class="row"><label class="field grow"><span>Points</span><input type="number" name="amount" value="${c.amount}"></label>
         <label class="field grow"><span>Reward at (optional)</span><input type="number" name="goal" value="${c.goal || ''}"></label></div>
@@ -924,6 +928,150 @@ async function importData(file) {
     }
     toast(`Imported ${n} card${n === 1 ? '' : 's'}`);
   } catch (e) { toast('Import failed: ' + e.message); }
+}
+
+/* ---------------- Apple Wallet passes ---------------- */
+// A .pkpass is a zip holding pass.json, images and optional *.lproj/pass.strings.
+// .pkpasses is a zip of several .pkpass files. Nothing is uploaded: it's all read here.
+const PASS_ACCEPT = '.pkpass,.pkpasses,application/vnd.apple.pkpass,application/vnd.apple.pkpasses';
+const isPassFile = (f) => /\.pkpasses?$/i.test(f.name) || /vnd\.apple\.pkpass/.test(f.type);
+
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("That file isn't a Wallet pass");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const files = new Map();
+  for (let n = 0; n < count && dv.getUint32(p, true) === 0x02014b50; n++) {
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true), extra = dv.getUint16(p + 30, true), comment = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+    files.set(name, async () => {
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+      const data = u8.slice(start, start + size);
+      if (method === 0) return data;
+      if (method !== 8) throw new Error('Unsupported compression');
+      return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    });
+    p += 46 + nameLen + extra + comment;
+  }
+  return files;
+}
+
+function decodeText(b) {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b.subarray(2));
+  return new TextDecoder().decode(b).replace(/^﻿/, '');
+}
+function parseStrings(s) {
+  const out = {}, re = /"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;/g;
+  const un = (x) => x.replace(/\\n/g, '\n').replace(/\\(.)/g, '$1');
+  for (const m of s.matchAll(re)) out[un(m[1])] = un(m[2]);
+  return out;
+}
+const PASS_FORMATS = { PKBarcodeFormatQR: 'QRCode', PKBarcodeFormatPDF417: 'PDF417', PKBarcodeFormatAztec: 'Aztec', PKBarcodeFormatCode128: 'Code128' };
+function passColor(s) {
+  const m = String(s || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) return '#' + m.slice(1, 4).map((x) => Math.min(255, +x).toString(16).padStart(2, '0')).join('');
+  return /^#[0-9a-f]{6}$/i.test(s || '') ? s : null;
+}
+const num = (v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\s*[$€£]?\s*-?[\d,]+(\.\d+)?\s*$/.test(v) ? parseFloat(v.replace(/[^\d.-]/g, '')) : null);
+const stripTags = (s) => String(s).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim();
+
+// Read one .pkpass into { pass, card fields, photo }.
+async function readPass(buf) {
+  const files = await unzip(buf);
+  if (!files.has('pass.json')) throw new Error("That file isn't a Wallet pass");
+  let raw = decodeText(await files.get('pass.json')());
+  let pass;
+  try { pass = JSON.parse(raw); } catch { pass = JSON.parse(raw.replace(/,\s*([}\]])/g, '$1')); }
+  // Localized text: prefer the phone's language, then English, then any.
+  const langs = [...files.keys()].filter((k) => /^[^/]+\.lproj\/pass\.strings$/.test(k));
+  const want = (navigator.language || 'en').toLowerCase();
+  const pick = langs.find((k) => k.toLowerCase().startsWith(want + '.')) || langs.find((k) => k.toLowerCase().startsWith(want.split('-')[0])) || langs.find((k) => /^en/i.test(k)) || langs[0];
+  const str = pick ? parseStrings(decodeText(await files.get(pick)())) : {};
+  const t = (v) => (typeof v === 'string' && v in str ? str[v] : v);
+
+  const style = ['storeCard', 'coupon', 'generic', 'eventTicket', 'boardingPass'].find((s) => pass[s]) || 'generic';
+  const body = pass[style] || {};
+  const group = (g) => (body[g] || []).map((f) => ({ ...f, label: t(f.label) || '', value: t(f.value), group: g }));
+  const front = [...group('primaryFields'), ...group('headerFields'), ...group('secondaryFields'), ...group('auxiliaryFields')];
+  const back = group('backFields');
+  const name = t(pass.logoText) || t(pass.organizationName) || t(pass.description) || 'Wallet pass';
+  const used = new Set();
+
+  const card = { name, kind: 'member' };
+  const cash = front.find((f) => f.currencyCode && num(f.value) != null && /balance|remaining|available|value/i.test(f.label)) || front.find((f) => f.currencyCode && num(f.value) != null);
+  const ratio = front.find((f) => typeof f.value === 'string' && /^\s*(\d+)\s*(?:\/|of)\s*(\d+)\s*$/i.test(f.value));
+  const points = front.find((f) => num(f.value) != null && /point|pts|star|reward|mile|credit|stamp|punch|visit|bean|crown|balance/i.test(f.label + ' ' + f.key));
+  if (cash) { card.kind = 'balance'; card.amount = num(cash.value); used.add(cash); if (cash.currencyCode !== 'USD') card.currency = cash.currencyCode; }
+  else if (ratio) { const [, a, b] = ratio.value.match(/(\d+)\s*(?:\/|of)\s*(\d+)/i); Object.assign(card, { kind: 'punch', have: +a, need: +b, reward: ratio.label && !/stamp|punch|visit/i.test(ratio.label) ? ratio.label : 'Free item' }); used.add(ratio); }
+  else if (points) { card.kind = 'points'; card.amount = num(points.value); card.goal = 0; card.reward = ''; used.add(points); }
+
+  const bc = (pass.barcodes || [])[0] || pass.barcode;
+  if (bc?.message) card.code = { text: bc.message, format: PASS_FORMATS[bc.format] || 'QRCode' };
+  const color = passColor(pass.backgroundColor);
+  if (color) card.color = color;
+  if (pass.expirationDate) { const d = new Date(pass.expirationDate); if (!isNaN(d)) card.expires = d.toLocaleDateString('en-CA'); }
+  const locs = (pass.locations || []).filter((l) => Number.isFinite(+l.latitude) && Number.isFinite(+l.longitude)).slice(0, 10);
+  card.places = locs.map((l, i) => {
+    const rt = t(l.relevantText);
+    const label = locs.length === 1 ? name : rt && rt.length <= 32 ? rt : `Location ${i + 1}`;
+    return { id: 'w' + uid(), label, lat: +l.latitude, lng: +l.longitude, radius: settings.radius, addr: '', wallet: true };
+  });
+  const lines = [...front, ...back].filter((f) => !used.has(f) && f.value != null && f.value !== '' && String(f.value) !== bc?.message)
+    .map((f) => `${f.label ? f.label + ': ' : ''}${f.group === 'backFields' ? stripTags(f.value) : f.value}`);
+  if (bc?.altText && bc.altText !== bc.message) lines.unshift(`Card number: ${bc.altText}`);
+  if (pass.voided) lines.unshift('⚠️ Wallet marks this pass as void.');
+  card.notes = lines.join('\n').slice(0, 1500);
+  card.wallet = { type: pass.passTypeIdentifier || '', serial: pass.serialNumber || '', org: t(pass.organizationName) || '', updatable: !!pass.webServiceURL, imported: now() };
+
+  const img = ['strip@3x.png', 'strip@2x.png', 'strip.png', 'thumbnail@2x.png', 'thumbnail.png', 'logo@3x.png', 'logo@2x.png', 'logo.png'].find((k) => files.has(k));
+  if (img) card.photos = { front: new Blob([await files.get(img)()], { type: 'image/png' }) };
+  return card;
+}
+
+async function readPassFiles(fileList) {
+  const out = [], errors = [];
+  for (const f of fileList) {
+    try {
+      const buf = await f.arrayBuffer();
+      if (/\.pkpasses$/i.test(f.name) || /pkpasses/.test(f.type)) {
+        const inner = await unzip(buf);
+        for (const [k, get] of inner) if (/\.pkpass$/i.test(k)) out.push(await readPass(await get()));
+      } else out.push(await readPass(buf));
+    } catch (e) { errors.push(`${f.name}: ${e.message}`); }
+  }
+  return { passes: out, errors };
+}
+
+// The same pass imported again (e.g. freshly downloaded) updates its card instead of duplicating it.
+function mergePass(c, p) {
+  const n = { ...c, code: p.code || c.code, expires: p.expires || c.expires, wallet: { ...c.wallet, ...p.wallet } };
+  if (p.kind === c.kind) for (const k of ['amount', 'have', 'need']) if (p[k] != null) n[k] = p[k];
+  const near = (a, b) => haversine(a, b) < 30;
+  n.places = [...(c.places || []), ...p.places.filter((q) => !(c.places || []).some((x) => near(x, q)))];
+  return n;
+}
+
+async function importPasses(fileList) {
+  const { passes, errors } = await readPassFiles([...fileList]);
+  if (errors.length) toast(errors[0], 4000);
+  if (!passes.length) return;
+  const match = (p) => p.wallet.serial && cards.find((c) => c.wallet?.serial === p.wallet.serial && c.wallet?.type === p.wallet.type);
+  if (passes.length === 1 && !match(passes[0])) return renderEdit(newCard(passes[0]), true);
+  let added = 0, updated = 0, last;
+  for (const p of passes) {
+    const m = match(p);
+    if (m) { last = mergePass(m, p); await save(last, 'Updated from Wallet pass'); updated++; }
+    else { last = newCard(p); await save(last, 'Imported from Wallet'); added++; }
+  }
+  const target = `#/card/${last.id}`;
+  if (location.hash === target) route(); else location.hash = target;
+  toast([added && `Added ${added}`, updated && `updated ${updated}`].filter(Boolean).join(', ').replace(/^u/, 'U') + ` card${added + updated === 1 ? '' : 's'} from Wallet`, 3000);
 }
 
 /* ---------------- Home Assistant ---------------- */

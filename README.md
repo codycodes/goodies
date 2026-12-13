@@ -16,6 +16,10 @@ about a card when you arrive at the shop.
 - **Card types**: punch card (tap to punch, redeem when full, extras carry
   over), gift card balance (spend or add), points with an optional goal, and
   membership.
+- **Apple Wallet passes**: import a `.pkpass` (or a `.pkpasses` bundle) and
+  Goodies fills in the name, barcode, color, balance or points, expiry and up
+  to 10 shop locations. Importing a newer copy of the same pass updates the
+  card. Everything is read on the device; the pass's update token is not kept.
 - **Register mode**: a full-screen barcode that keeps the screen awake.
 - **Places**: add the current location, search an address (OpenStreetMap
   Nominatim), or paste coordinates or an Apple/Google Maps link.
