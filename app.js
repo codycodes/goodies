@@ -775,7 +775,7 @@ async function renderSettings() {
     </div></section>
 
     <section><h3>Arrival alerts with Apple Reminders</h3><div class="panel">
-      <p class="small muted" style="margin-top:0">No server needed: the <b>Goodies Sync</b> shortcut keeps one reminder per place in a <b>Goodies</b> list, with a “when arriving” alert, your punches or balance in the notes, and a link back to the card.</p>
+      <p class="small muted" style="margin-top:0">No server needed: the <b>Goodies Sync</b> shortcut keeps one reminder per card and place in your Reminders list, with a “when arriving” alert, your punches or balance in the notes, and a link back to the card.</p>
       <div class="row"><div class="grow"><b>Use Reminders</b></div><input type="checkbox" data-rem ${settings.reminders.enabled ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="${settings.reminders.enabled ? '' : 'hidden'}" data-rem-box>
         <ol class="small" style="padding-left:18px">
@@ -838,7 +838,7 @@ async function renderSettings() {
     e.target.disabled = false;
   };
   $('[data-export]').onclick = exportData;
-  const remStatus = () => { const d = reminderDiff(); const el = $('[data-rem-status]'); if (el) el.textContent = `${d.all.length} place${d.all.length === 1 ? '' : 's'} · ${d.changed.length + d.removed.length ? `${d.changed.length + d.removed.length} to update` : 'up to date'}`; };
+  const remStatus = () => { const d = reminderDiff(); const el = $('[data-rem-status]'); if (el) el.textContent = `${d.all.length} reminder${d.all.length === 1 ? '' : 's'} · ${d.changed.length + d.removed.length ? `${d.changed.length + d.removed.length} to update` : 'up to date'}`; };
   remStatus();
   $('[data-rem]').onchange = (e) => { settings.reminders.enabled = e.target.checked; saveSettings(); $('[data-rem-box]').classList.toggle('hidden', !e.target.checked); };
   $('[data-rem-list]').onchange = (e) => {
@@ -1091,29 +1091,64 @@ settings.reminders = Object.assign({ enabled: false, shortcut: 'Goodies Sync', p
 const slug = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'place';
 const appUrl = () => location.origin + location.pathname;
 
+// One reminder per card per place. The key is self-delimiting ("[card-place]") so the
+// shortcut's "notes contain goodies:[key]" match can't hit a longer key.
 function reminderPlaces() {
-  const out = new Map();
-  for (const c of cards) for (const p of c.places || []) {
-    // Brackets make the key self-delimiting: the shortcut matches "goodies:[key]" as a substring of the notes.
-    const key = `[${slug(p.label.trim())}]`;
-    if (!out.has(key)) out.set(key, { key, label: p.label.trim(), lat: p.lat, lng: p.lng, radius: p.radius || settings.radius, address: p.addr || '', cards: [] });
-    out.get(key).cards.push(c);
+  const out = [];
+  for (const c of cards) {
+    const many = (c.places || []).length > 1;
+    for (const p of c.places || []) {
+      const label = p.label.trim();
+      const lines = [`${KINDS[c.kind].emoji} ${c.name}: ${summary(c)}`];
+      if (c.code?.text) lines.push(`Card number: ${c.code.text}`);
+      lines.push(`At: ${label}`);
+      const item = {
+        key: `[${c.id}-${p.id}]`,
+        title: `🎟️ ${c.name}${many ? ` (${label})` : ''} · ${summary(c)}`,
+        notes: `${lines.join('\n')}\n\ngoodies:[${c.id}-${p.id}]`,
+        url: snapshotUrl(c),
+        location: `${p.lat},${p.lng}`,
+        address: p.addr || '',
+        lat: p.lat, lng: p.lng, radius: Math.round(p.radius || settings.radius),
+      };
+      item.hash = hashStr(JSON.stringify([item.title, item.notes, item.url, item.location, item.address]));
+      out.push(item);
+    }
   }
-  return [...out.values()].map((pl) => {
-    const lines = pl.cards.map((c) => `${KINDS[c.kind].emoji} ${c.name}: ${summary(c)}`);
-    const short = pl.cards.length === 1 ? summary(pl.cards[0]) : `${pl.cards.length} cards`;
-    const item = {
-      key: pl.key,
-      title: `🎟️ ${pl.label} · ${short}`,
-      notes: `${lines.join('\n')}\n\ngoodies:${pl.key}`,
-      url: `${appUrl()}#/card/${pl.cards[0].id}`,
-      location: `${pl.lat},${pl.lng}`,
-      address: pl.address,
-      lat: pl.lat, lng: pl.lng, radius: Math.round(pl.radius),
-    };
-    item.hash = hashStr(JSON.stringify([item.title, item.notes, item.url, item.location, item.address]));
-    return item;
-  });
+  return out;
+}
+
+// A link that shows the card even where Goodies has no data (reminder links open in
+// Safari, which keeps separate storage from the Home Screen app on iOS).
+const b64url = (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0)));
+function snapshotUrl(c) {
+  const snap = { id: c.id, n: c.name, k: c.kind, c: c.color, h: c.have, nd: c.need, r: c.reward, a: c.amount, g: c.goal, code: c.code, t: c.updated };
+  return `${appUrl()}#/v/${b64url(JSON.stringify(snap))}`;
+}
+function renderSnapshot(enc) {
+  let s;
+  try { s = JSON.parse(unb64url(enc)); } catch { location.hash = '#/'; return; }
+  if (byId(s.id)) { location.replace(`#/card/${s.id}`); return; }
+  const c = { ...newCard(), id: s.id, name: s.n, kind: s.k, color: s.c, have: s.h, need: s.nd, reward: s.r, amount: s.a, goal: s.g, code: s.code, updated: s.t };
+  view().innerHTML = `
+    <div class="hero" style="--c:${h(c.color)}">
+      <div class="small sub">${KINDS[c.kind]?.emoji || ''} ${h(KINDS[c.kind]?.label || '')}</div>
+      <h1>${h(c.name)}</h1>
+      ${bigValue(c) ? `<div class="big-val">${bigValue(c)}</div>` : ''}
+      <div class="sub">${h(summary(c))}</div>
+    </div>
+    ${c.code ? `<section><div class="barcode-box" data-present><div data-svg class="muted small">Rendering…</div><div class="code-text">${h(c.code.text)}</div></div>
+      <p class="small muted" style="text-align:center">Tap to show full screen at the register</p></section>` : ''}
+    <section><div class="panel small muted">Snapshot from ${h(new Date(c.updated).toLocaleString())}. Open Goodies from your Home Screen to punch or update this card.</div></section>`;
+  if (c.code) {
+    barcodeSvg(c.code).then((svg) => {
+      const box = $('[data-svg]');
+      if (!box) return;
+      if (svg) { box.outerHTML = svg; $('.barcode-box').classList.toggle('qr', MATRIX.has(c.code.format)); } else box.textContent = '';
+    });
+    $('[data-present]').onclick = () => presentCode(c);
+  }
 }
 function hashStr(s) { let x = 5381; for (let i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0; return (x >>> 0).toString(36); }
 
@@ -1145,6 +1180,7 @@ function route() {
   route.current = hash;
   window.scrollTo(0, 0);
   const [, page, id] = hash.split('/');
+  if (page === 'v' && id) return renderSnapshot(id);
   if (page === 'card' && id) return renderCard(id);
   if (page === 'edit' && id) { const c = byId(id); return c ? renderEdit(c) : (location.hash = '#/'); }
   if (page === 'settings') return renderSettings();
